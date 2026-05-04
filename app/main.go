@@ -47,6 +47,7 @@ func NewAgent(apiKey, baseUrl string) *Agent {
 	}
 
 	a.registerToolCallFn(READ_TOOL_CALL_NAME, ReadFileCallToolFn)
+	a.registerToolCallFn(WRITE_TOOL_CALL_NAME, WriteFileCallToolFn)
 	a.registerToolCallSpec(ReadFileCallToolSpec())
 	a.registerToolCallSpec(WriteFileCallToolSpec())
 
