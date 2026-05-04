@@ -21,7 +21,7 @@ const (
 )
 
 type (
-	toolCallFn func(args map[string]any)
+	toolCallFn func(args map[string]any) string
 )
 
 func main() {
@@ -48,21 +48,21 @@ func main() {
 
 	rts := ReadFileCallToolSpec()
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
-	resp, err := client.Chat.Completions.New(context.Background(),
-		openai.ChatCompletionNewParams{
-			Model: "anthropic/claude-haiku-4.5",
-			Messages: []openai.ChatCompletionMessageParamUnion{
-				{
-					OfUser: &openai.ChatCompletionUserMessageParam{
-						Content: openai.ChatCompletionUserMessageParamContentUnion{
-							OfString: openai.String(prompt),
-						},
+	params := openai.ChatCompletionNewParams{
+		Model: "anthropic/claude-haiku-4.5",
+		Messages: []openai.ChatCompletionMessageParamUnion{
+			{
+				OfUser: &openai.ChatCompletionUserMessageParam{
+					Content: openai.ChatCompletionUserMessageParamContentUnion{
+						OfString: openai.String(prompt),
 					},
 				},
 			},
-			Tools: []openai.ChatCompletionToolUnionParam{rts},
 		},
-	)
+		Tools: []openai.ChatCompletionToolUnionParam{rts},
+	}
+
+	resp, err := client.Chat.Completions.New(context.Background(), params)
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -77,9 +77,16 @@ func main() {
 			var args map[string]any
 			json.Unmarshal([]byte(tc.Function.Arguments), &args)
 			fn := callToolFns[tc.Function.Name]
-			fn(args)
+			content := fn(args)
+			params.Messages = append(params.Messages, openai.ToolMessage(content, tc.ID))
 		}
 		return
+	}
+
+	resp, err = client.Chat.Completions.New(context.Background(), params)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 
 	fmt.Print(resp.Choices[0].Message.Content)
@@ -112,16 +119,16 @@ func ReadFileCallToolSpec() openai.ChatCompletionToolUnionParam {
 	}
 }
 
-func ReadFileCallToolFn(args map[string]any) {
+func ReadFileCallToolFn(args map[string]any) string {
 	filePath, ok := args[READ_TOOL_CALL_FILE_PATH_ARG].(string)
 	if !ok {
 		fmt.Fprintf(os.Stderr, "error: invalid argument type\n")
-		return
+		return ""
 	}
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return
+		return ""
 	}
-	fmt.Print(string(content))
+	return string(content)
 }
