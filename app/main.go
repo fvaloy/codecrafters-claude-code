@@ -8,6 +8,8 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/param"
+	"github.com/openai/openai-go/v3/shared"
 )
 
 func main() {
@@ -29,6 +31,7 @@ func main() {
 		panic("Env variable OPENROUTER_API_KEY not found")
 	}
 
+	rts := ReadToolSpec()
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
 	resp, err := client.Chat.Completions.New(context.Background(),
 		openai.ChatCompletionNewParams{
@@ -42,6 +45,7 @@ func main() {
 					},
 				},
 			},
+			Tools: []openai.ChatCompletionToolUnionParam{rts},
 		},
 	)
 	if err != nil {
@@ -53,4 +57,31 @@ func main() {
 	}
 
 	fmt.Print(resp.Choices[0].Message.Content)
+}
+
+func ReadToolSpec() openai.ChatCompletionToolUnionParam {
+	fps := shared.FunctionParameters{
+		"type": "object",
+		"properties": map[string]any{
+			"file_path": map[string]any{
+				"type":        "string",
+				"description": "The path to the file to read",
+			},
+		},
+		"required": []string{"file_path"},
+	}
+	fdp := shared.FunctionDefinitionParam{
+		Name: "Read",
+		Description: param.Opt[string]{
+			Value: "Read and return the contents of a file",
+		},
+		Parameters: fps,
+	}
+	ftp := &openai.ChatCompletionFunctionToolParam{
+		Type:     "function",
+		Function: fdp,
+	}
+	return openai.ChatCompletionToolUnionParam{
+		OfFunction: ftp,
+	}
 }
