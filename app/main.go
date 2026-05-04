@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -22,6 +23,9 @@ const (
 	WRITE_TOOL_CALL_NAME          = "Write"
 	WRITE_TOOL_CALL_FILE_PATH_ARG = "file_path"
 	WRITE_TOOL_CALL_CONTENT_ARG   = "content"
+
+	BASH_TOOL_CALL_NAME        = "Bash"
+	BASH_TOOL_CALL_COMMAND_ARG = "command"
 )
 
 type (
@@ -48,8 +52,10 @@ func NewAgent(apiKey, baseUrl string) *Agent {
 
 	a.registerToolCallFn(READ_TOOL_CALL_NAME, ReadFileCallToolFn)
 	a.registerToolCallFn(WRITE_TOOL_CALL_NAME, WriteFileCallToolFn)
+	a.registerToolCallFn(BASH_TOOL_CALL_NAME, BashCallToolFn)
 	a.registerToolCallSpec(ReadFileCallToolSpec())
 	a.registerToolCallSpec(WriteFileCallToolSpec())
+	a.registerToolCallSpec(BashCallToolSpec())
 
 	return a
 }
@@ -225,6 +231,35 @@ func WriteFileCallToolSpec() openai.ChatCompletionToolUnionParam {
 	}
 }
 
+func BashCallToolSpec() openai.ChatCompletionToolUnionParam {
+	fps := shared.FunctionParameters{
+		"type": "object",
+		"properties": map[string]any{
+			BASH_TOOL_CALL_COMMAND_ARG: map[string]any{
+				"type":        "string",
+				"description": "The command to execute",
+			},
+		},
+		"required": []string{
+			BASH_TOOL_CALL_COMMAND_ARG,
+		},
+	}
+	fdp := shared.FunctionDefinitionParam{
+		Name: BASH_TOOL_CALL_NAME,
+		Description: param.Opt[string]{
+			Value: "Execute a shell command",
+		},
+		Parameters: fps,
+	}
+	ftp := &openai.ChatCompletionFunctionToolParam{
+		Type:     "function",
+		Function: fdp,
+	}
+	return openai.ChatCompletionToolUnionParam{
+		OfFunction: ftp,
+	}
+}
+
 func ReadFileCallToolFn(args map[string]any) string {
 	filePath, ok := args[READ_TOOL_CALL_FILE_PATH_ARG].(string)
 	if !ok {
@@ -256,4 +291,18 @@ func WriteFileCallToolFn(args map[string]any) string {
 		return ""
 	}
 	return "File written successfully"
+}
+
+func BashCallToolFn(args map[string]any) string {
+	command, ok := args[BASH_TOOL_CALL_COMMAND_ARG].(string)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "error: invalid argument type\n")
+		return ""
+	}
+	output, err := exec.Command("sh", "-c", command).Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return ""
+	}
+	return string(output)
 }
