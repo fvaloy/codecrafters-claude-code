@@ -90,6 +90,18 @@ func main() {
 		os.Exit(1)
 	}
 
+	if resp.Choices[0].FinishReason == TOOL_CALL {
+		for _, tc := range resp.Choices[0].Message.ToolCalls {
+			fmt.Printf("%+v\n", tc)
+			var args map[string]any
+			json.Unmarshal([]byte(tc.Function.Arguments), &args)
+			fn := callToolFns[tc.Function.Name]
+			content := fn(args)
+			fmt.Printf("Content: %s\n", content)
+			params.Messages = append(params.Messages, openai.ToolMessage(content, tc.ID))
+		}
+	}
+
 	fmt.Print(resp.Choices[0].Message.Content)
 }
 
