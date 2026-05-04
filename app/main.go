@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +11,17 @@ import (
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
+)
+
+const (
+	TOOL_CALL = "tool_calls"
+
+	READ_TOOL_CALL_NAME          = "Read"
+	READ_TOOL_CALL_FILE_PATH_ARG = "file_path"
+)
+
+type (
+	toolCallFn func(args map[string]any)
 )
 
 func main() {
@@ -31,7 +43,10 @@ func main() {
 		panic("Env variable OPENROUTER_API_KEY not found")
 	}
 
-	rts := ReadToolSpec()
+	callToolFns := make(map[string]toolCallFn)
+	callToolFns[READ_TOOL_CALL_NAME] = ReadFileCallToolFn
+
+	rts := ReadCallToolSpec()
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
 	resp, err := client.Chat.Completions.New(context.Background(),
 		openai.ChatCompletionNewParams{
@@ -48,6 +63,7 @@ func main() {
 			Tools: []openai.ChatCompletionToolUnionParam{rts},
 		},
 	)
+
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -56,22 +72,32 @@ func main() {
 		panic("No choices in response")
 	}
 
+	if resp.Choices[0].FinishReason == TOOL_CALL {
+		for _, tc := range resp.Choices[0].Message.ToolCalls {
+			var args map[string]any
+			json.Unmarshal([]byte(tc.Function.Arguments), &args)
+			fn := callToolFns[tc.Function.Name]
+			fn(args)
+		}
+		return
+	}
+
 	fmt.Print(resp.Choices[0].Message.Content)
 }
 
-func ReadToolSpec() openai.ChatCompletionToolUnionParam {
+func ReadCallToolSpec() openai.ChatCompletionToolUnionParam {
 	fps := shared.FunctionParameters{
 		"type": "object",
 		"properties": map[string]any{
-			"file_path": map[string]any{
+			READ_TOOL_CALL_FILE_PATH_ARG: map[string]any{
 				"type":        "string",
 				"description": "The path to the file to read",
 			},
 		},
-		"required": []string{"file_path"},
+		"required": []string{READ_TOOL_CALL_FILE_PATH_ARG},
 	}
 	fdp := shared.FunctionDefinitionParam{
-		Name: "Read",
+		Name: READ_TOOL_CALL_NAME,
 		Description: param.Opt[string]{
 			Value: "Read and return the contents of a file",
 		},
@@ -84,4 +110,18 @@ func ReadToolSpec() openai.ChatCompletionToolUnionParam {
 	return openai.ChatCompletionToolUnionParam{
 		OfFunction: ftp,
 	}
+}
+
+func ReadFileCallToolFn(args map[string]any) {
+	filePath, ok := args[READ_TOOL_CALL_FILE_PATH_ARG].(string)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "error: invalid argument type\n")
+		return
+	}
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return
+	}
+	fmt.Print(string(content))
 }
