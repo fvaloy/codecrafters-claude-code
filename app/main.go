@@ -46,7 +46,7 @@ func main() {
 	callToolFns := make(map[string]toolCallFn)
 	callToolFns[READ_TOOL_CALL_NAME] = ReadFileCallToolFn
 
-	rts := ReadCallToolSpec()
+	rts := ReadFileCallToolSpec()
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
 	resp, err := client.Chat.Completions.New(context.Background(),
 		openai.ChatCompletionNewParams{
@@ -85,7 +85,7 @@ func main() {
 	fmt.Print(resp.Choices[0].Message.Content)
 }
 
-func ReadCallToolSpec() openai.ChatCompletionToolUnionParam {
+func ReadFileCallToolSpec() openai.ChatCompletionToolUnionParam {
 	fps := shared.FunctionParameters{
 		"type": "object",
 		"properties": map[string]any{
