@@ -24,6 +24,107 @@ type (
 	toolCallFn func(args map[string]any) string
 )
 
+type Agent struct {
+	toolCallFns   map[string]toolCallFn
+	toolCallSpecs []openai.ChatCompletionToolUnionParam
+	apiKey        string
+	baseUrl       string
+	client        openai.Client
+}
+
+func NewAgent(apiKey, baseUrl string) *Agent {
+	a := &Agent{
+		apiKey:      apiKey,
+		baseUrl:     baseUrl,
+		toolCallFns: make(map[string]toolCallFn),
+		client: openai.NewClient(
+			option.WithAPIKey(apiKey),
+			option.WithBaseURL(baseUrl)),
+	}
+
+	a.registerToolCallFn(READ_TOOL_CALL_NAME, ReadFileCallToolFn)
+	a.registerToolCallSpec(ReadFileCallToolSpec())
+
+	return a
+}
+
+func (a *Agent) registerToolCallFn(name string, fn toolCallFn) {
+	a.toolCallFns[name] = fn
+}
+
+func (a *Agent) registerToolCallSpec(spec openai.ChatCompletionToolUnionParam) {
+	a.toolCallSpecs = append(a.toolCallSpecs, spec)
+}
+
+func (a *Agent) PromptToChatCompletionParams(
+	prompt string) openai.ChatCompletionNewParams {
+	return openai.ChatCompletionNewParams{
+		Model: "anthropic/claude-haiku-4.5",
+		Messages: []openai.ChatCompletionMessageParamUnion{
+			{
+				OfUser: &openai.ChatCompletionUserMessageParam{
+					Content: openai.ChatCompletionUserMessageParamContentUnion{
+						OfString: openai.String(prompt),
+					},
+				},
+			},
+		},
+		Tools: a.toolCallSpecs,
+	}
+}
+
+func (a *Agent) SendPrompt(
+	ctx context.Context,
+	params openai.ChatCompletionNewParams,
+	opts ...option.RequestOption) (*openai.ChatCompletion, error) {
+
+	resp, err := a.client.Chat.Completions.New(ctx, params, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(resp.Choices) == 0 {
+		panic("No choices in response")
+	}
+
+	if resp.Choices[0].FinishReason == TOOL_CALL {
+		return a.agentLoop(ctx, resp, params)
+	}
+
+	return resp, err
+}
+
+func (a *Agent) agentLoop(
+	ctx context.Context,
+	cc *openai.ChatCompletion,
+	params openai.ChatCompletionNewParams) (*openai.ChatCompletion, error) {
+	if cc.Choices[0].FinishReason == "stop" {
+		return cc, nil
+	}
+
+	toolCalls := cc.Choices[0].Message.ToolCalls
+
+	params.Messages = append(params.Messages, cc.Choices[0].Message.ToParam())
+	for _, tc := range toolCalls {
+		var args map[string]any
+		json.Unmarshal([]byte(tc.Function.Arguments), &args)
+		fn := a.toolCallFns[tc.Function.Name]
+		content := fn(args)
+		params.Messages = append(params.Messages, openai.ToolMessage(content, tc.ID))
+	}
+
+	cc, err := a.client.Chat.Completions.New(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+
+	if cc.Choices[0].FinishReason == TOOL_CALL {
+		return a.agentLoop(ctx, cc, params)
+	}
+
+	return cc, nil
+}
+
 func main() {
 	var prompt string
 	flag.StringVar(&prompt, "p", "", "Prompt to send to LLM")
@@ -43,66 +144,18 @@ func main() {
 		panic("Env variable OPENROUTER_API_KEY not found")
 	}
 
-	callToolFns := make(map[string]toolCallFn)
-	callToolFns[READ_TOOL_CALL_NAME] = ReadFileCallToolFn
+	agent := NewAgent(apiKey, baseUrl)
 
-	rts := ReadFileCallToolSpec()
-	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
-	params := openai.ChatCompletionNewParams{
-		Model: "anthropic/claude-haiku-4.5",
-		Messages: []openai.ChatCompletionMessageParamUnion{
-			{
-				OfUser: &openai.ChatCompletionUserMessageParam{
-					Content: openai.ChatCompletionUserMessageParamContentUnion{
-						OfString: openai.String(prompt),
-					},
-				},
-			},
-		},
-		Tools: []openai.ChatCompletionToolUnionParam{rts},
-	}
-
-	resp, err := client.Chat.Completions.New(context.Background(), params)
+	params := agent.PromptToChatCompletionParams(prompt)
+	resp, err := agent.SendPrompt(context.Background(), params)
+	content := resp.Choices[0].Message.Content
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	if len(resp.Choices) == 0 {
-		panic("No choices in response")
-	}
 
-	if resp.Choices[0].FinishReason == TOOL_CALL {
-		for _, tc := range resp.Choices[0].Message.ToolCalls {
-			fmt.Printf("%+v\n", tc)
-			var args map[string]any
-			json.Unmarshal([]byte(tc.Function.Arguments), &args)
-			fn := callToolFns[tc.Function.Name]
-			content := fn(args)
-			fmt.Printf("Content: %s\n", content)
-			params.Messages = append(params.Messages, openai.ToolMessage(content, tc.ID))
-		}
-	}
-
-	resp, err = client.Chat.Completions.New(context.Background(), params)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-
-	if resp.Choices[0].FinishReason == TOOL_CALL {
-		for _, tc := range resp.Choices[0].Message.ToolCalls {
-			fmt.Printf("%+v\n", tc)
-			var args map[string]any
-			json.Unmarshal([]byte(tc.Function.Arguments), &args)
-			fn := callToolFns[tc.Function.Name]
-			content := fn(args)
-			fmt.Printf("Content: %s\n", content)
-			params.Messages = append(params.Messages, openai.ToolMessage(content, tc.ID))
-		}
-	}
-
-	fmt.Print(resp.Choices[0].Message.Content)
+	fmt.Print(content)
 }
 
 func ReadFileCallToolSpec() openai.ChatCompletionToolUnionParam {
