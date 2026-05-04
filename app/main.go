@@ -18,6 +18,10 @@ const (
 
 	READ_TOOL_CALL_NAME          = "Read"
 	READ_TOOL_CALL_FILE_PATH_ARG = "file_path"
+
+	WRITE_TOOL_CALL_NAME          = "Write"
+	WRITE_TOOL_CALL_FILE_PATH_ARG = "file_path"
+	WRITE_TOOL_CALL_CONTENT_ARG   = "content"
 )
 
 type (
@@ -44,6 +48,7 @@ func NewAgent(apiKey, baseUrl string) *Agent {
 
 	a.registerToolCallFn(READ_TOOL_CALL_NAME, ReadFileCallToolFn)
 	a.registerToolCallSpec(ReadFileCallToolSpec())
+	a.registerToolCallSpec(WriteFileCallToolSpec())
 
 	return a
 }
@@ -185,6 +190,40 @@ func ReadFileCallToolSpec() openai.ChatCompletionToolUnionParam {
 	}
 }
 
+func WriteFileCallToolSpec() openai.ChatCompletionToolUnionParam {
+	fps := shared.FunctionParameters{
+		"type": "object",
+		"properties": map[string]any{
+			WRITE_TOOL_CALL_FILE_PATH_ARG: map[string]any{
+				"type":        "string",
+				"description": "The path to the file to write to",
+			},
+			WRITE_TOOL_CALL_CONTENT_ARG: map[string]any{
+				"type":        "string",
+				"description": "The content to write to the file",
+			},
+		},
+		"required": []string{
+			WRITE_TOOL_CALL_FILE_PATH_ARG,
+			WRITE_TOOL_CALL_CONTENT_ARG,
+		},
+	}
+	fdp := shared.FunctionDefinitionParam{
+		Name: WRITE_TOOL_CALL_NAME,
+		Description: param.Opt[string]{
+			Value: "Write content to a file",
+		},
+		Parameters: fps,
+	}
+	ftp := &openai.ChatCompletionFunctionToolParam{
+		Type:     "function",
+		Function: fdp,
+	}
+	return openai.ChatCompletionToolUnionParam{
+		OfFunction: ftp,
+	}
+}
+
 func ReadFileCallToolFn(args map[string]any) string {
 	filePath, ok := args[READ_TOOL_CALL_FILE_PATH_ARG].(string)
 	if !ok {
@@ -197,4 +236,23 @@ func ReadFileCallToolFn(args map[string]any) string {
 		return ""
 	}
 	return string(content)
+}
+
+func WriteFileCallToolFn(args map[string]any) string {
+	filePath, ok := args[WRITE_TOOL_CALL_FILE_PATH_ARG].(string)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "error: invalid argument type\n")
+		return ""
+	}
+	content, ok := args[WRITE_TOOL_CALL_CONTENT_ARG].(string)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "error: invalid argument type\n")
+		return ""
+	}
+	err := os.WriteFile(filePath, []byte(content), 0644)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return ""
+	}
+	return "File written successfully"
 }
