@@ -137,39 +137,6 @@ func (a *Agent) agentLoop(
 	return cc, nil
 }
 
-func main() {
-	var prompt string
-	flag.StringVar(&prompt, "p", "", "Prompt to send to LLM")
-	flag.Parse()
-
-	if prompt == "" {
-		panic("Prompt must not be empty")
-	}
-
-	apiKey := os.Getenv("OPENROUTER_API_KEY")
-	baseUrl := os.Getenv("OPENROUTER_BASE_URL")
-	if baseUrl == "" {
-		baseUrl = "https://openrouter.ai/api/v1"
-	}
-
-	if apiKey == "" {
-		panic("Env variable OPENROUTER_API_KEY not found")
-	}
-
-	agent := NewAgent(apiKey, baseUrl)
-
-	params := agent.PromptToChatCompletionParams(prompt)
-	resp, err := agent.SendPrompt(context.Background(), params)
-	content := resp.Choices[0].Message.Content
-
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Print(content)
-}
-
 func ReadFileCallToolSpec() openai.ChatCompletionToolUnionParam {
 	fps := shared.FunctionParameters{
 		"type": "object",
@@ -305,4 +272,37 @@ func BashCallToolFn(args map[string]any) string {
 		return ""
 	}
 	return string(output)
+}
+
+func main() {
+	var prompt string
+	flag.StringVar(&prompt, "p", "", "Prompt to send to LLM")
+	flag.Parse()
+
+	if prompt == "" {
+		panic("Prompt must not be empty")
+	}
+
+	apiKey := os.Getenv("OPENROUTER_API_KEY")
+	baseUrl := os.Getenv("OPENROUTER_BASE_URL")
+	if baseUrl == "" {
+		baseUrl = "https://openrouter.ai/api/v1"
+	}
+
+	if apiKey == "" {
+		panic("Env variable OPENROUTER_API_KEY not found")
+	}
+
+	agent := NewAgent(apiKey, baseUrl)
+
+	params := agent.PromptToChatCompletionParams(prompt)
+	resp, err := agent.SendPrompt(context.Background(), params)
+	content := resp.Choices[0].Message.Content
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Print(content)
 }
